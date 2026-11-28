@@ -1,0 +1,471 @@
+openapi: 3.1.0
+info:
+  title: eligibility-service
+  version: 1.0.0
+  description: Допуски к оборудованию и разрешения на бронирование интервалов.
+servers:
+- url: https://api.lab.example.com
+  description: Публичный адрес API Gateway
+tags:
+- name: public
+  description: Вход через Gateway
+- name: internal
+  description: Доступ через приватную сеть
+paths:
+  "/api/v1/qualifications/me":
+    get:
+      operationId: listMyQualifications
+      summary: Получить страницу своих допусков
+      tags:
+      - public
+      security:
+      - UserBearer: []
+      responses:
+        '200':
+          description: Страница допусков
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/QualificationPage"
+              example:
+                items:
+                - participantId: 1968920e-d560-4312-a518-85d48ab44aae
+                  code: soldering
+                  validFrom: '2027-01-10T00:00:00Z'
+                  validUntil: '2027-06-30T00:00:00Z'
+                page: 1
+                size: 20
+                total: 1
+        '400':
+          "$ref": "#/components/responses/400"
+        '401':
+          "$ref": "#/components/responses/401"
+        '429':
+          "$ref": "#/components/responses/429"
+        '503':
+          "$ref": "#/components/responses/503"
+      description: Участник определяется по токену. Сортировка по коду допуска.
+      parameters:
+      - name: page
+        in: query
+        description: Номер страницы
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          default: 1
+        example: 1
+      - name: size
+        in: query
+        description: Размер страницы
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+        example: 20
+  "/api/v1/participants/{participantId}/qualifications/{code}":
+    put:
+      operationId: saveQualification
+      summary: Записать срок действия допуска
+      tags:
+      - public
+      security:
+      - UserBearer: []
+      responses:
+        '200':
+          description: Допуск сохранён
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Qualification"
+              example:
+                participantId: 1968920e-d560-4312-a518-85d48ab44aae
+                code: soldering
+                validFrom: '2027-01-10T00:00:00Z'
+                validUntil: '2027-06-30T00:00:00Z'
+        '400':
+          "$ref": "#/components/responses/400"
+        '401':
+          "$ref": "#/components/responses/401"
+        '403':
+          "$ref": "#/components/responses/403"
+        '409':
+          "$ref": "#/components/responses/409"
+        '429':
+          "$ref": "#/components/responses/429"
+        '503':
+          "$ref": "#/components/responses/503"
+      description: Требуется роль lab-staff. validFrom должен предшествовать validUntil.
+        Изменение действует на новые проверки.
+      parameters:
+      - name: participantId
+        in: path
+        description: Идентификатор участника
+        required: true
+        schema:
+          type: string
+          format: uuid
+        example: 1968920e-d560-4312-a518-85d48ab44aae
+      - name: code
+        in: path
+        description: Код допуска
+        required: true
+        schema:
+          type: string
+          pattern: "^[a-z][a-z0-9-]{1,39}$"
+        example: soldering
+      - name: Idempotency-Key
+        in: header
+        description: Стабильный ключ для повтора этой операции
+        required: true
+        schema:
+          type: string
+          format: uuid
+        example: 555a8820-79c3-4266-a3b0-b5a3a6457a69
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/QualificationValidity"
+            example:
+              validFrom: '2027-01-10T00:00:00Z'
+              validUntil: '2027-06-30T00:00:00Z'
+  "/internal/v1/permits/{bookingId}":
+    put:
+      operationId: eligibility-service_grantPermit
+      summary: Проверить допуск и занять интервал участника
+      tags:
+      - internal
+      security:
+      - ServiceBearer: []
+      responses:
+        '200':
+          description: Разрешение зарегистрировано
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Permit"
+              example:
+                bookingId: b43167ca-e6a5-4a51-8c22-32203eb25f08
+                participantId: 1968920e-d560-4312-a518-85d48ab44aae
+                startsAt: '2027-02-08T08:00:00Z'
+                endsAt: '2027-02-08T09:00:00Z'
+                state: GRANTED
+        '400':
+          "$ref": "#/components/responses/400"
+        '401':
+          "$ref": "#/components/responses/401"
+        '403':
+          "$ref": "#/components/responses/403"
+        '409':
+          "$ref": "#/components/responses/409"
+        '422':
+          "$ref": "#/components/responses/422"
+        '503':
+          "$ref": "#/components/responses/503"
+      description: 'Конфликты: PARTICIPANT_OVERLAP, BOOKING_CLOSED, IDEMPOTENCY_CONFLICT.
+        Ответ 422 с кодом QUALIFICATION_REQUIRED означает, что допуск не покрывает
+        весь интервал.'
+      servers:
+      - url: https://eligibility-service.internal.example.com
+        description: Приватный адрес сервиса
+      parameters:
+      - name: bookingId
+        in: path
+        description: Идентификатор заявки
+        required: true
+        schema:
+          type: string
+          format: uuid
+        example: b43167ca-e6a5-4a51-8c22-32203eb25f08
+      - name: Idempotency-Key
+        in: header
+        description: Стабильный ключ для повтора этой операции
+        required: true
+        schema:
+          type: string
+          format: uuid
+        example: 555a8820-79c3-4266-a3b0-b5a3a6457a69
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/PermitRequest"
+            example:
+              participantId: 1968920e-d560-4312-a518-85d48ab44aae
+              startsAt: '2027-02-08T08:00:00Z'
+              endsAt: '2027-02-08T09:00:00Z'
+              requiredQualificationCode: soldering
+    delete:
+      operationId: eligibility-service_revokePermit
+      summary: Отозвать разрешение и освободить интервал
+      tags:
+      - internal
+      security:
+      - ServiceBearer: []
+      responses:
+        '204':
+          description: Разрешение отозвано или уже закрыто
+        '400':
+          "$ref": "#/components/responses/400"
+        '401':
+          "$ref": "#/components/responses/401"
+        '403':
+          "$ref": "#/components/responses/403"
+        '503':
+          "$ref": "#/components/responses/503"
+      description: При отсутствии записи сохраняет отметку закрытия по bookingId.
+      servers:
+      - url: https://eligibility-service.internal.example.com
+        description: Приватный адрес сервиса
+      parameters:
+      - name: bookingId
+        in: path
+        description: Идентификатор заявки
+        required: true
+        schema:
+          type: string
+          format: uuid
+        example: b43167ca-e6a5-4a51-8c22-32203eb25f08
+      - name: Idempotency-Key
+        in: header
+        description: Стабильный ключ для повтора этой операции
+        required: true
+        schema:
+          type: string
+          format: uuid
+        example: 555a8820-79c3-4266-a3b0-b5a3a6457a69
+components:
+  securitySchemes:
+    UserBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Токен участника или сотрудника из Keycloak
+    ServiceBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Токен сервисного аккаунта Keycloak
+  schemas:
+    Problem:
+      type: object
+      required:
+      - type
+      - title
+      - status
+      - detail
+      - code
+      additionalProperties: false
+      properties:
+        type:
+          type: string
+          format: uri
+        title:
+          type: string
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+        detail:
+          type: string
+        code:
+          type: string
+        instance:
+          type: string
+          format: uri-reference
+    Qualification:
+      type: object
+      required:
+      - participantId
+      - code
+      - validFrom
+      - validUntil
+      additionalProperties: false
+      properties:
+        participantId:
+          type: string
+          format: uuid
+        code:
+          type: string
+          pattern: "^[a-z][a-z0-9-]{1,39}$"
+        validFrom:
+          type: string
+          format: date-time
+        validUntil:
+          type: string
+          format: date-time
+    QualificationPage:
+      type: object
+      required:
+      - items
+      - page
+      - size
+      - total
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Qualification"
+        page:
+          type: integer
+          minimum: 1
+        size:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          minimum: 0
+    QualificationValidity:
+      type: object
+      required:
+      - validFrom
+      - validUntil
+      additionalProperties: false
+      properties:
+        validFrom:
+          type: string
+          format: date-time
+        validUntil:
+          type: string
+          format: date-time
+    PermitRequest:
+      type: object
+      required:
+      - participantId
+      - startsAt
+      - endsAt
+      - requiredQualificationCode
+      additionalProperties: false
+      properties:
+        participantId:
+          type: string
+          format: uuid
+        startsAt:
+          type: string
+          format: date-time
+        endsAt:
+          type: string
+          format: date-time
+        requiredQualificationCode:
+          oneOf:
+          - type: string
+            pattern: "^[a-z][a-z0-9-]{1,39}$"
+          - type: 'null'
+    Permit:
+      type: object
+      required:
+      - bookingId
+      - participantId
+      - startsAt
+      - endsAt
+      - state
+      additionalProperties: false
+      properties:
+        bookingId:
+          type: string
+          format: uuid
+        participantId:
+          type: string
+          format: uuid
+        startsAt:
+          type: string
+          format: date-time
+        endsAt:
+          type: string
+          format: date-time
+        state:
+          type: string
+          enum:
+          - GRANTED
+  responses:
+    '400':
+      description: Некорректные параметры или тело
+      content:
+        application/problem+json:
+          schema:
+            "$ref": "#/components/schemas/Problem"
+          example:
+            type: https://api.example.com/problems/invalid-request
+            title: Некорректные параметры или тело
+            status: 400
+            detail: Проверьте обязательные поля и формат значений.
+            code: INVALID_REQUEST
+    '401':
+      description: Требуется действительный токен
+      content:
+        application/problem+json:
+          schema:
+            "$ref": "#/components/schemas/Problem"
+          example:
+            type: https://api.example.com/problems/unauthenticated
+            title: Требуется действительный токен
+            status: 401
+            detail: Токен отсутствует, просрочен или не прошёл проверку.
+            code: UNAUTHENTICATED
+    '403':
+      description: Операция запрещена
+      content:
+        application/problem+json:
+          schema:
+            "$ref": "#/components/schemas/Problem"
+          example:
+            type: https://api.example.com/problems/forbidden
+            title: Операция запрещена
+            status: 403
+            detail: Токену не разрешено выполнять эту операцию.
+            code: FORBIDDEN
+    '409':
+      description: Операция конфликтует с текущим состоянием
+      content:
+        application/problem+json:
+          schema:
+            "$ref": "#/components/schemas/Problem"
+          example:
+            type: https://api.example.com/problems/conflict
+            title: Операция конфликтует с текущим состоянием
+            status: 409
+            detail: Запрос конфликтует с ранее принятой операцией или состоянием ресурса.
+            code: CONFLICT
+    '422':
+      description: Участник не может занять интервал
+      content:
+        application/problem+json:
+          schema:
+            "$ref": "#/components/schemas/Problem"
+          example:
+            type: https://api.example.com/problems/qualification-required
+            title: Участник не может занять интервал
+            status: 422
+            detail: Нет допуска, действующего на весь интервал.
+            code: QUALIFICATION_REQUIRED
+    '429':
+      description: Превышено ограничение частоты запросов
+      content:
+        application/problem+json:
+          schema:
+            "$ref": "#/components/schemas/Problem"
+          example:
+            type: https://api.example.com/problems/rate-limited
+            title: Превышено ограничение частоты запросов
+            status: 429
+            detail: Повторите запрос позже.
+            code: RATE_LIMITED
+    '503':
+      description: Сервис временно недоступен
+      content:
+        application/problem+json:
+          schema:
+            "$ref": "#/components/schemas/Problem"
+          example:
+            type: https://api.example.com/problems/temporarily-unavailable
+            title: Сервис временно недоступен
+            status: 503
+            detail: Повторите запрос с прежним ключом, если он был указан.
+            code: TEMPORARILY_UNAVAILABLE

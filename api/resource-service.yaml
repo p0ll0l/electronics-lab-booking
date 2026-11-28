@@ -1,0 +1,589 @@
+openapi: 3.1.0
+info:
+  title: resource-service
+  version: 1.0.0
+  description: Расписание, удержания и закрепление слотов рабочих мест.
+servers:
+- url: https://api.lab.example.com
+  description: Публичный адрес API Gateway
+tags:
+- name: public
+  description: Вход через Gateway
+- name: internal
+  description: Доступ через приватную сеть
+paths:
+  "/api/v1/slots":
+    get:
+      operationId: listSlots
+      summary: Получить страницу расписания
+      tags:
+      - public
+      security:
+      - UserBearer: []
+      responses:
+        '200':
+          description: Страница слотов
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/SlotPage"
+              example:
+                items:
+                - id: 2ac56842-ae59-4d10-8deb-009634c274b0
+                  stationId: 57aaad40-8eb9-4d30-b564-8b0ba3d6fc5e
+                  stationName: Паяльное место 03
+                  equipment:
+                  - Паяльная станция
+                  - Мультиметр
+                  startsAt: '2027-02-08T08:00:00Z'
+                  endsAt: '2027-02-08T09:00:00Z'
+                  requiredQualificationCode: soldering
+                  availability: AVAILABLE
+                  version: 7
+                page: 1
+                size: 20
+                total: 1
+        '400':
+          "$ref": "#/components/responses/400"
+        '401':
+          "$ref": "#/components/responses/401"
+        '429':
+          "$ref": "#/components/responses/429"
+        '503':
+          "$ref": "#/components/responses/503"
+      description: Сортировка по startsAt, затем id. Доступность отражает момент чтения.
+      parameters:
+      - name: page
+        in: query
+        description: Номер страницы
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          default: 1
+        example: 1
+      - name: size
+        in: query
+        description: Размер страницы
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+        example: 20
+      - name: startsFrom
+        in: query
+        description: Нижняя граница времени начала
+        required: false
+        schema:
+          type: string
+          format: date-time
+        example: '2027-02-08T08:00:00Z'
+      - name: onlyAvailable
+        in: query
+        description: Вернуть только доступные слоты
+        required: false
+        schema:
+          type: boolean
+          default: false
+        example: true
+  "/internal/v1/slots/{slotId}":
+    get:
+      operationId: resource-service_readSlot
+      summary: Получить снимок слота
+      tags:
+      - internal
+      security:
+      - ServiceBearer: []
+      responses:
+        '200':
+          description: Снимок слота
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Slot"
+              example:
+                id: 2ac56842-ae59-4d10-8deb-009634c274b0
+                stationId: 57aaad40-8eb9-4d30-b564-8b0ba3d6fc5e
+                stationName: Паяльное место 03
+                equipment:
+                - Паяльная станция
+                - Мультиметр
+                startsAt: '2027-02-08T08:00:00Z'
+                endsAt: '2027-02-08T09:00:00Z'
+                requiredQualificationCode: soldering
+                availability: AVAILABLE
+                version: 7
+        '400':
+          "$ref": "#/components/responses/400"
+        '401':
+          "$ref": "#/components/responses/401"
+        '403':
+          "$ref": "#/components/responses/403"
+        '404':
+          "$ref": "#/components/responses/404"
+        '503':
+          "$ref": "#/components/responses/503"
+      servers:
+      - url: https://resource-service.internal.example.com
+        description: Приватный адрес сервиса
+      parameters:
+      - name: slotId
+        in: path
+        description: Идентификатор слота
+        required: true
+        schema:
+          type: string
+          format: uuid
+        example: 2ac56842-ae59-4d10-8deb-009634c274b0
+  "/internal/v1/holds/{bookingId}":
+    put:
+      operationId: resource-service_holdSlot
+      summary: Удержать слот для заявки
+      tags:
+      - internal
+      security:
+      - ServiceBearer: []
+      responses:
+        '200':
+          description: Удержание создано или уже существует
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Hold"
+              example:
+                bookingId: b43167ca-e6a5-4a51-8c22-32203eb25f08
+                slotId: 2ac56842-ae59-4d10-8deb-009634c274b0
+                state: HELD
+                expiresAt: '2027-02-01T12:05:00Z'
+        '400':
+          "$ref": "#/components/responses/400"
+        '401':
+          "$ref": "#/components/responses/401"
+        '403':
+          "$ref": "#/components/responses/403"
+        '404':
+          "$ref": "#/components/responses/404"
+        '409':
+          "$ref": "#/components/responses/409"
+        '503':
+          "$ref": "#/components/responses/503"
+      description: 'Конфликты: SLOT_UNAVAILABLE, SLOT_CHANGED, BOOKING_CLOSED, IDEMPOTENCY_CONFLICT.
+        Тот же bookingId с тем же телом не продлевает TTL.'
+      servers:
+      - url: https://resource-service.internal.example.com
+        description: Приватный адрес сервиса
+      parameters:
+      - name: bookingId
+        in: path
+        description: Идентификатор заявки
+        required: true
+        schema:
+          type: string
+          format: uuid
+        example: b43167ca-e6a5-4a51-8c22-32203eb25f08
+      - name: Idempotency-Key
+        in: header
+        description: Стабильный ключ для повтора этой операции
+        required: true
+        schema:
+          type: string
+          format: uuid
+        example: 555a8820-79c3-4266-a3b0-b5a3a6457a69
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/HoldRequest"
+            example:
+              slotId: 2ac56842-ae59-4d10-8deb-009634c274b0
+              slotVersion: 7
+    delete:
+      operationId: resource-service_releaseHold
+      summary: Освободить слот и закрыть удержание
+      tags:
+      - internal
+      security:
+      - ServiceBearer: []
+      responses:
+        '204':
+          description: Удержание закрыто или уже было закрыто
+        '400':
+          "$ref": "#/components/responses/400"
+        '401':
+          "$ref": "#/components/responses/401"
+        '403':
+          "$ref": "#/components/responses/403"
+        '503':
+          "$ref": "#/components/responses/503"
+      description: Компенсирует в том числе закрепление. При отсутствии записи сохраняет
+        отметку закрытия по bookingId.
+      servers:
+      - url: https://resource-service.internal.example.com
+        description: Приватный адрес сервиса
+      parameters:
+      - name: bookingId
+        in: path
+        description: Идентификатор заявки
+        required: true
+        schema:
+          type: string
+          format: uuid
+        example: b43167ca-e6a5-4a51-8c22-32203eb25f08
+      - name: Idempotency-Key
+        in: header
+        description: Стабильный ключ для повтора этой операции
+        required: true
+        schema:
+          type: string
+          format: uuid
+        example: 555a8820-79c3-4266-a3b0-b5a3a6457a69
+  "/internal/v1/holds/{bookingId}/confirmation":
+    put:
+      operationId: resource-service_confirmHold
+      summary: Закрепить удерживаемый слот
+      tags:
+      - internal
+      security:
+      - ServiceBearer: []
+      responses:
+        '200':
+          description: Слот закреплён
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Hold"
+              example:
+                bookingId: b43167ca-e6a5-4a51-8c22-32203eb25f08
+                slotId: 2ac56842-ae59-4d10-8deb-009634c274b0
+                state: CONFIRMED
+                expiresAt: 
+        '400':
+          "$ref": "#/components/responses/400"
+        '401':
+          "$ref": "#/components/responses/401"
+        '403':
+          "$ref": "#/components/responses/403"
+        '404':
+          "$ref": "#/components/responses/404"
+        '409':
+          "$ref": "#/components/responses/409"
+        '503':
+          "$ref": "#/components/responses/503"
+      description: 'Тело не передаётся. Конфликты: HOLD_EXPIRED, BOOKING_CLOSED. Повтор
+        возвращает действующее закрепление.'
+      servers:
+      - url: https://resource-service.internal.example.com
+        description: Приватный адрес сервиса
+      parameters:
+      - name: bookingId
+        in: path
+        description: Идентификатор заявки
+        required: true
+        schema:
+          type: string
+          format: uuid
+        example: b43167ca-e6a5-4a51-8c22-32203eb25f08
+      - name: Idempotency-Key
+        in: header
+        description: Стабильный ключ для повтора этой операции
+        required: true
+        schema:
+          type: string
+          format: uuid
+        example: 555a8820-79c3-4266-a3b0-b5a3a6457a69
+components:
+  securitySchemes:
+    UserBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Токен участника или сотрудника из Keycloak
+    ServiceBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Токен сервисного аккаунта Keycloak
+  schemas:
+    Problem:
+      type: object
+      required:
+      - type
+      - title
+      - status
+      - detail
+      - code
+      additionalProperties: false
+      properties:
+        type:
+          type: string
+          format: uri
+        title:
+          type: string
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+        detail:
+          type: string
+        code:
+          type: string
+        instance:
+          type: string
+          format: uri-reference
+    Slot:
+      type: object
+      required:
+      - id
+      - stationId
+      - stationName
+      - equipment
+      - startsAt
+      - endsAt
+      - requiredQualificationCode
+      - availability
+      - version
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        stationId:
+          type: string
+          format: uuid
+        stationName:
+          type: string
+        equipment:
+          type: array
+          items:
+            type: string
+        startsAt:
+          type: string
+          format: date-time
+        endsAt:
+          type: string
+          format: date-time
+        requiredQualificationCode:
+          oneOf:
+          - type: string
+            pattern: "^[a-z][a-z0-9-]{1,39}$"
+          - type: 'null'
+        availability:
+          type: string
+          enum:
+          - AVAILABLE
+          - HELD
+          - BOOKED
+        version:
+          type: integer
+          minimum: 1
+    SlotPage:
+      type: object
+      required:
+      - items
+      - page
+      - size
+      - total
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Slot"
+        page:
+          type: integer
+          minimum: 1
+        size:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          minimum: 0
+    Hold:
+      type: object
+      required:
+      - bookingId
+      - slotId
+      - state
+      - expiresAt
+      additionalProperties: false
+      properties:
+        bookingId:
+          type: string
+          format: uuid
+        slotId:
+          type: string
+          format: uuid
+        state:
+          type: string
+          enum:
+          - HELD
+          - CONFIRMED
+        expiresAt:
+          oneOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+    HoldRequest:
+      type: object
+      required:
+      - slotId
+      - slotVersion
+      additionalProperties: false
+      properties:
+        slotId:
+          type: string
+          format: uuid
+        slotVersion:
+          type: integer
+          minimum: 1
+    HoldExpiredPayload:
+      type: object
+      required:
+      - bookingId
+      - slotId
+      - expiredAt
+      additionalProperties: false
+      properties:
+        bookingId:
+          type: string
+          format: uuid
+        slotId:
+          type: string
+          format: uuid
+        expiredAt:
+          type: string
+          format: date-time
+    HoldExpiredEvent:
+      type: object
+      required:
+      - eventId
+      - eventType
+      - occurredAt
+      - schemaVersion
+      - correlationId
+      - payload
+      additionalProperties: false
+      properties:
+        eventId:
+          type: string
+          format: uuid
+        eventType:
+          type: string
+          enum:
+          - resource.hold-expired
+        occurredAt:
+          type: string
+          format: date-time
+        schemaVersion:
+          type: integer
+          const: 1
+        correlationId:
+          type: string
+          format: uuid
+        payload:
+          "$ref": "#/components/schemas/HoldExpiredPayload"
+      x-exchange: lab.events
+      x-routing-key: resource.hold-expired
+      x-publisher: resource-service
+      x-subscribers:
+      - service: booking-service
+        queue: booking.resource-events
+      example:
+        eventId: 68aaa456-49d9-4185-b941-89e2f3af9738
+        eventType: resource.hold-expired
+        occurredAt: '2027-02-01T12:00:01Z'
+        schemaVersion: 1
+        correlationId: b43167ca-e6a5-4a51-8c22-32203eb25f08
+        payload:
+          bookingId: b43167ca-e6a5-4a51-8c22-32203eb25f08
+          slotId: 2ac56842-ae59-4d10-8deb-009634c274b0
+          expiredAt: '2027-02-01T12:05:00Z'
+  responses:
+    '400':
+      description: Некорректные параметры или тело
+      content:
+        application/problem+json:
+          schema:
+            "$ref": "#/components/schemas/Problem"
+          example:
+            type: https://api.example.com/problems/invalid-request
+            title: Некорректные параметры или тело
+            status: 400
+            detail: Проверьте обязательные поля и формат значений.
+            code: INVALID_REQUEST
+    '401':
+      description: Требуется действительный токен
+      content:
+        application/problem+json:
+          schema:
+            "$ref": "#/components/schemas/Problem"
+          example:
+            type: https://api.example.com/problems/unauthenticated
+            title: Требуется действительный токен
+            status: 401
+            detail: Токен отсутствует, просрочен или не прошёл проверку.
+            code: UNAUTHENTICATED
+    '403':
+      description: Операция запрещена
+      content:
+        application/problem+json:
+          schema:
+            "$ref": "#/components/schemas/Problem"
+          example:
+            type: https://api.example.com/problems/forbidden
+            title: Операция запрещена
+            status: 403
+            detail: Токену не разрешено выполнять эту операцию.
+            code: FORBIDDEN
+    '404':
+      description: Ресурс не найден
+      content:
+        application/problem+json:
+          schema:
+            "$ref": "#/components/schemas/Problem"
+          example:
+            type: https://api.example.com/problems/not-found
+            title: Ресурс не найден
+            status: 404
+            detail: Указанный ресурс недоступен по этому идентификатору.
+            code: NOT_FOUND
+    '409':
+      description: Операция конфликтует с текущим состоянием
+      content:
+        application/problem+json:
+          schema:
+            "$ref": "#/components/schemas/Problem"
+          example:
+            type: https://api.example.com/problems/conflict
+            title: Операция конфликтует с текущим состоянием
+            status: 409
+            detail: Запрос конфликтует с ранее принятой операцией или состоянием ресурса.
+            code: CONFLICT
+    '429':
+      description: Превышено ограничение частоты запросов
+      content:
+        application/problem+json:
+          schema:
+            "$ref": "#/components/schemas/Problem"
+          example:
+            type: https://api.example.com/problems/rate-limited
+            title: Превышено ограничение частоты запросов
+            status: 429
+            detail: Повторите запрос позже.
+            code: RATE_LIMITED
+    '503':
+      description: Сервис временно недоступен
+      content:
+        application/problem+json:
+          schema:
+            "$ref": "#/components/schemas/Problem"
+          example:
+            type: https://api.example.com/problems/temporarily-unavailable
+            title: Сервис временно недоступен
+            status: 503
+            detail: Повторите запрос с прежним ключом, если он был указан.
+            code: TEMPORARILY_UNAVAILABLE

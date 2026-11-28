@@ -1,0 +1,209 @@
+openapi: 3.1.0
+info:
+  title: notification-service
+  version: 1.0.0
+  description: История отправки уведомлений о результатах бронирования.
+servers:
+- url: https://api.lab.example.com
+  description: Публичный адрес API Gateway
+tags:
+- name: public
+  description: Вход через Gateway
+paths:
+  "/api/v1/notifications":
+    get:
+      operationId: listMyNotifications
+      summary: Получить страницу своих уведомлений
+      tags:
+      - public
+      security:
+      - UserBearer: []
+      responses:
+        '200':
+          description: История отправок
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/NotificationPage"
+              example:
+                items:
+                - id: b5822ca4-5886-42cb-a8b4-de7781508ce2
+                  bookingId: b43167ca-e6a5-4a51-8c22-32203eb25f08
+                  eventType: booking.confirmed
+                  status: SENT
+                  createdAt: '2027-02-01T12:00:01Z'
+                  updatedAt: '2027-02-01T12:00:03Z'
+                page: 1
+                size: 20
+                total: 1
+        '400':
+          "$ref": "#/components/responses/400"
+        '401':
+          "$ref": "#/components/responses/401"
+        '429':
+          "$ref": "#/components/responses/429"
+        '503':
+          "$ref": "#/components/responses/503"
+      description: Сортировка по createdAt по убыванию, затем id. SENT означает, что
+        письмо принято провайдером.
+      parameters:
+      - name: page
+        in: query
+        description: Номер страницы
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          default: 1
+        example: 1
+      - name: size
+        in: query
+        description: Размер страницы
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+        example: 20
+components:
+  securitySchemes:
+    UserBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Токен участника или сотрудника из Keycloak
+  schemas:
+    Problem:
+      type: object
+      required:
+      - type
+      - title
+      - status
+      - detail
+      - code
+      additionalProperties: false
+      properties:
+        type:
+          type: string
+          format: uri
+        title:
+          type: string
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+        detail:
+          type: string
+        code:
+          type: string
+        instance:
+          type: string
+          format: uri-reference
+    Notification:
+      type: object
+      required:
+      - id
+      - bookingId
+      - eventType
+      - status
+      - createdAt
+      - updatedAt
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        bookingId:
+          type: string
+          format: uuid
+        eventType:
+          type: string
+          enum:
+          - booking.confirmed
+          - booking.rejected
+        status:
+          type: string
+          enum:
+          - QUEUED
+          - RETRYING
+          - SENT
+          - FAILED
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    NotificationPage:
+      type: object
+      required:
+      - items
+      - page
+      - size
+      - total
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Notification"
+        page:
+          type: integer
+          minimum: 1
+        size:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          minimum: 0
+  responses:
+    '400':
+      description: Некорректные параметры или тело
+      content:
+        application/problem+json:
+          schema:
+            "$ref": "#/components/schemas/Problem"
+          example:
+            type: https://api.example.com/problems/invalid-request
+            title: Некорректные параметры или тело
+            status: 400
+            detail: Проверьте обязательные поля и формат значений.
+            code: INVALID_REQUEST
+    '401':
+      description: Требуется действительный токен
+      content:
+        application/problem+json:
+          schema:
+            "$ref": "#/components/schemas/Problem"
+          example:
+            type: https://api.example.com/problems/unauthenticated
+            title: Требуется действительный токен
+            status: 401
+            detail: Токен отсутствует, просрочен или не прошёл проверку.
+            code: UNAUTHENTICATED
+    '429':
+      description: Превышено ограничение частоты запросов
+      content:
+        application/problem+json:
+          schema:
+            "$ref": "#/components/schemas/Problem"
+          example:
+            type: https://api.example.com/problems/rate-limited
+            title: Превышено ограничение частоты запросов
+            status: 429
+            detail: Повторите запрос позже.
+            code: RATE_LIMITED
+    '503':
+      description: Сервис временно недоступен
+      content:
+        application/problem+json:
+          schema:
+            "$ref": "#/components/schemas/Problem"
+          example:
+            type: https://api.example.com/problems/temporarily-unavailable
+            title: Сервис временно недоступен
+            status: 503
+            detail: Повторите запрос с прежним ключом, если он был указан.
+            code: TEMPORARILY_UNAVAILABLE
